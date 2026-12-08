@@ -128,7 +128,12 @@ class ApiCallController:
     def should_do_main_poll(self, tslice: int) -> bool:
         return tslice % 10 == 0 if self.reduce_api_calls else tslice % 5 == 0
     
-    def should_get_device_detail(self, tslice: int) -> bool:
+    def should_get_device_detail(self, tslice: int, online: bool = True) -> bool:
+        # While off-line, ask again on every main poll: the device detail is the only call that can see the
+        # inverter come back. The off-line retry (RETRY_IN_5_MINS) keeps tslice between 25 and 30, so in reduced
+        # mode it would otherwise never reach 0 and the integration would stay off-line until a restart.
+        if not online:
+            return True
         return tslice == 0 if self.reduce_api_calls else tslice % 15 == 0
     
     def should_get_battery_settings(self, tslice: int) -> bool:
@@ -206,8 +211,9 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
             _LOGGER.debug("Main Poll, interval: %s, %s", devicesn, timeslice[devicesn])
             # try the openapi see if we get a response
             geterror = False
-            if callController.should_get_device_detail(tslice):
-                # get device detail at startup, then every 15 minutes to save api calls
+            if callController.should_get_device_detail(tslice, allData["online"]):
+                # get device detail at startup, then every 15 minutes (hourly in reduced mode) to save api calls,
+                # and on every main poll while the inverter is off-line
                 if Evo:
                     # Evo not currently in device detail, use list and fill partial blanks
                     geterror = await getOADeviceList(hass, allData, devicesn, apiKey)
